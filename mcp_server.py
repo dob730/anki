@@ -33,6 +33,7 @@ import vocab_core as core
 mcp = MCPServer("word2anki")
 
 DEFAULT_SEEN_FILE = Path.home() / ".word2anki_seen_words.txt"
+DEFAULT_OUT_DIR = Path.home() / "Downloads"
 
 
 class VocabEntry(BaseModel):
@@ -45,9 +46,14 @@ class VocabEntry(BaseModel):
 
 
 def _resolve(out_path: str | None, seen_file: str | None, deck_name: str) -> tuple[Path, Path]:
-    resolved_out = Path(out_path).expanduser() if out_path else Path(
-        deck_name.replace("::", "_").replace(" ", "_") + ".apkg"
-    )
+    if out_path:
+        resolved_out = Path(out_path).expanduser()
+    else:
+        # The host launches this server with an unpredictable working directory,
+        # so a relative default would drop the deck somewhere the user can't find.
+        filename = deck_name.replace("::", "_").replace(" ", "_") + ".apkg"
+        resolved_out = DEFAULT_OUT_DIR / filename
+    resolved_out.parent.mkdir(parents=True, exist_ok=True)
     resolved_seen = Path(seen_file).expanduser() if seen_file else DEFAULT_SEEN_FILE
     return resolved_out, resolved_seen
 
@@ -67,7 +73,7 @@ def build_deck_from_entries(
     Args:
         entries: 生字清單,每筆需包含 word/lemma/pos/definition/example_en/example_zh。
         deck_name: Anki 牌組名稱,可用 '::' 做巢狀牌組,例如 'Book::Sapiens::Ch1'。
-        out_path: 輸出 .apkg 的路徑,不填則依牌組名稱自動產生於目前目錄。
+        out_path: 輸出 .apkg 的路徑,不填則依牌組名稱存到使用者的「下載」資料夾。
         seen_file: 記錄已學過字根的檔案路徑,用於跨次去重;不填則用固定的家目錄檔案。
 
     Returns:
@@ -93,7 +99,7 @@ def make_vocab_deck(
     Args:
         file_paths: 本機檔案的絕對路徑清單。
         deck_name: Anki 牌組名稱,可用 '::' 做巢狀牌組,例如 'Book::Sapiens::Ch1'。
-        out_path: 輸出 .apkg 的路徑,不填則依牌組名稱自動產生於目前目錄。
+        out_path: 輸出 .apkg 的路徑,不填則依牌組名稱存到使用者的「下載」資料夾。
         seen_file: 記錄已學過字根的檔案路徑,用於跨次去重;不填則用固定的家目錄檔案。
 
     Returns:
