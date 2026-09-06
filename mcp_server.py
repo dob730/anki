@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""
+MCP server exposing word2anki as tools, so Claude Desktop / Claude Code
+can turn book pages or documents into an Anki deck directly from chat.
+
+Two ways to use it:
+
+1. Drag/attach a photo straight into the chat. Claude can already read the
+   image itself (no API key needed for this) - just ask it to pick out the
+   vocabulary and call `build_deck_from_entries` with what it found.
+2. Point it at files already on disk (a whole scanned book, PDFs, docx...)
+   and call `make_vocab_deck` - this has the server itself call the Claude
+   API to do the reading, so it needs ANTHROPIC_API_KEY configured.
+
+Setup (Claude Desktop, claude_desktop_config.json):
+    {
+      "mcpServers": {
+        "word2anki": {
+          "command": "python3",
+          "args": ["/absolute/path/to/mcp_server.py"],
+          "env": {"ANTHROPIC_API_KEY": "sk-ant-..."}
+        }
+      }
+    }
+"""
+from pathlib import Path
+
+from mcp.server.mcpserver import MCPServer
+from pydantic import BaseModel, Field
+
+import vocab_core as core
+
+mcp = MCPServer("word2anki")
+
+DEFAULT_SEEN_FILE = Path.home() / ".word2anki_seen_words.txt"
+
+
+class VocabEntry(BaseModel):
+    word: str = Field(description="詞在原文中的樣子")
+    lemma: str = Field(description="字典原形,全小寫,用於去重")
+    pos: str = Field(description="詞性縮寫,如 n./v./adj./adv./phr.")
+    definition: str = Field(description="簡潔的繁體中文釋義")
+    example_en: str = Field(description="一句自創、使用該詞的英文例句")
+    example_zh: str = Field(description="example_en 的繁體中文翻譯")
+
+
+def _resolve(out_path: str | None, seen_file: str | None, deck_name: str) -> tuple[Path, Path]:
+    resolved_out = Path(out_path).expanduser() if out_path else Path(
+        deck_name.replace("::", "_").replace(" ", "_") + ".apkg"
+    )
+    resolved_seen = Path(seen_file).expanduser() if seen_file else DEFAULT_SEEN_FILE
+    return resolved_out, resolved_seen
+
+
+@mcp.tool()
+def build_deck_from_entries(
+    entries: list[VocabEntry],
+    deck_name: str,
+    out_path: str | None = None,
+    seen_file: str | None = None,
+) -> dict:
+    """把已經整理好的生字清單包成 Anki .apkg 牌組。
+
+    用途:你(Claude)已經直接看過使用者貼在對話裡的圖片或文字、自己挑出生字、
+    寫好釋義和例句了,不需要再呼叫任何 API,直接把整理好的清單丟進這個工具產生檔案。
+
+    Args:
+        entries: 生字清單,每筆需包含 word/lemma/pos/definition/example_en/example_zh。
+        deck_name: Anki 牌組名稱,可用 '::' 做巢狀牌組,例如 'Book::Sapiens::Ch1'。
+        out_path: 輸出 .apkg 的路徑,不填則依牌組名稱自動產生於目前目錄。
+        seen_file: 記錄已學過字根的檔案路徑,用於跨次去重;不填則用固定的家目錄檔案。
+
+    Returns:
+        {"card_count": 新卡片數, "out_path": 產生的檔案路徑, "words": 新字清單}。
+        card_count 為 0 代表這批字都已經學過,沒有產生檔案。
+    """
+    resolved_out, resolved_seen = _resolve(out_path, seen_file, deck_name)
+    entry_dicts = [e.model_dump() for e in entries]
+    return core.write_deck(entry_dicts, deck_name, resolved_out, resolved_seen)
+
+
+@mcp.tool()
+def make_vocab_deck(
+    file_paths: list[str],
+    deck_name: str,
+    out_path: str | None = None,
+    seen_file: str | None = None,
+) -> dict:
+    """從硬碟上的書頁圖片或文件(pdf/docx/txt/md/jpg/png/webp/gif)萃取生字,
+    產生 Anki .apkg 牌組。這個工具會自己呼叫 Claude API 處理每一頁,
+    適合一次丟一整批檔案(例如整本書掃描頁),需要設定 ANTHROPIC_API_KEY。
+
+    Args:
+        file_paths: 本機檔案的絕對路徑清單。
+        deck_name: Anki 牌組名稱,可用 '::' 做巢狀牌組,例如 'Book::Sapiens::Ch1'。
+        out_path: 輸出 .apkg 的路徑,不填則依牌組名稱自動產生於目前目錄。
+        seen_file: 記錄已學過字根的檔案路徑,用於跨次去重;不填則用固定的家目錄檔案。
+
+    Returns:
+        {"card_count": 新卡片數, "out_path": 產生的檔案路徑, "words": 新字清單}。
+    """
+    paths = [Path(p).expanduser() for p in file_paths]
+    missing = [str(p) for p in paths if not p.exists()]
+    if missing:
+        raise FileNotFoundError(f"找不到檔案: {', '.join(missing)}")
+
+    resolved_out, resolved_seen = _resolve(out_path, seen_file, deck_name)
+    return core.make_deck_from_files(paths, deck_name, resolved_out, resolved_seen)
+
+
+@mcp.tool()
+def list_known_words(seen_file: str | None = None) -> list[str]:
+    """列出目前已經記錄為「學過」的字根清單(不會再被做成新卡片的字)。"""
+    resolved_seen = Path(seen_file).expanduser() if seen_file else DEFAULT_SEEN_FILE
+    return sorted(core.load_seen(resolved_seen))
+
+
+if __name__ == "__main__":
+    mcp.run()

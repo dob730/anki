@@ -1,0 +1,220 @@
+"""
+Shared logic for turning book pages / documents into Anki vocabulary cards.
+Used by both word2anki.py (CLI) and mcp_server.py (MCP tool).
+"""
+import base64
+import hashlib
+from pathlib import Path
+
+import anthropic
+import genanki
+import pymupdf
+from docx import Document
+
+IMAGE_MEDIA_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+
+TOOL = {
+    "name": "emit_vocabulary",
+    "description": "Emit the vocabulary extracted from the supplied content.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "entries": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "word": {"type": "string", "description": "詞在原文中的樣子"},
+                        "lemma": {"type": "string", "description": "字典原形,全小寫,用於去重"},
+                        "pos": {"type": "string", "description": "詞性縮寫,如 n./v./adj./adv./phr."},
+                        "definition": {"type": "string", "description": "簡潔的繁體中文釋義"},
+                        "example_en": {"type": "string", "description": "一句你自創、使用該詞的英文例句"},
+                        "example_zh": {"type": "string", "description": "example_en 的繁體中文翻譯"},
+                    },
+                    "required": ["word", "lemma", "pos", "definition", "example_en", "example_zh"],
+                },
+            }
+        },
+        "required": ["entries"],
+    },
+}
+
+PROMPT_TEMPLATE = """你是英文學習卡片編輯。從附上的內容(可能是書頁圖片或純文字段落)中,\
+找出值得做成單字卡的英文單字或片語。
+
+規則:
+- 跳過最基礎的高頻功能詞、代名詞、冠詞、極簡單單字(the/a/is/dog/cat 等),\
+除非它在文中有特殊、不常見的用法。
+- 不要挑選下列「已經學過」清單中出現的字根(lemma),就算它們又出現在這段內容裡: {known}
+- 同一個字根在這段內容中只回傳一次。
+- example_en 請自創一句完整例句示範用法,不要整句照抄原文。
+- 如果這段內容沒有值得學習的生字,回傳空的 entries 陣列。
+
+只呼叫 emit_vocabulary 工具回傳結果,不要輸出其他文字。"""
+
+DEFAULT_MODEL = "claude-sonnet-5"
+
+
+def load_seen(path: Path) -> set[str]:
+    if not path.exists():
+        return set()
+    return {line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()}
+
+
+def save_seen(path: Path, seen: set[str]) -> None:
+    path.write_text("\n".join(sorted(seen)) + "\n", encoding="utf-8")
+
+
+def chunk_text(text: str, max_chars: int = 6000) -> list[str]:
+    paras = [p for p in text.split("\n") if p.strip()]
+    chunks, cur = [], ""
+    for p in paras:
+        if len(cur) + len(p) + 1 > max_chars and cur:
+            chunks.append(cur)
+            cur = p
+        else:
+            cur = f"{cur}\n{p}" if cur else p
+    if cur:
+        chunks.append(cur)
+    return chunks or [text]
+
+
+def image_chunk(data: bytes, media_type: str) -> dict:
+    return {
+        "type": "image",
+        "source": {"type": "base64", "media_type": media_type, "data": base64.b64encode(data).decode()},
+    }
+
+
+def chunks_for_file(path: Path) -> list[dict]:
+    ext = path.suffix.lower()
+    if ext in IMAGE_MEDIA_TYPES:
+        return [image_chunk(path.read_bytes(), IMAGE_MEDIA_TYPES[ext])]
+
+    if ext in (".txt", ".md"):
+        return [{"type": "text", "text": t} for t in chunk_text(path.read_text(encoding="utf-8"))]
+
+    if ext == ".docx":
+        text = "\n".join(p.text for p in Document(str(path)).paragraphs)
+        return [{"type": "text", "text": t} for t in chunk_text(text)]
+
+    if ext == ".pdf":
+        chunks = []
+        with pymupdf.open(str(path)) as doc:
+            for page in doc:
+                text = page.get_text().strip()
+                if len(text) > 20:
+                    chunks.extend({"type": "text", "text": t} for t in chunk_text(text))
+                else:
+                    png_bytes = page.get_pixmap(dpi=200).tobytes("png")
+                    chunks.append(image_chunk(png_bytes, "image/png"))
+        return chunks
+
+    raise ValueError(f"不支援的檔案類型: {path}")
+
+
+def extract_entries(client: anthropic.Anthropic, model: str, chunk: dict, known: set[str]) -> list[dict]:
+    prompt = PROMPT_TEMPLATE.format(known=", ".join(sorted(known)) or "(無)")
+    message = client.messages.create(
+        model=model,
+        max_tokens=4096,
+        tools=[TOOL],
+        tool_choice={"type": "tool", "name": "emit_vocabulary"},
+        messages=[{"role": "user", "content": [chunk, {"type": "text", "text": prompt}]}],
+    )
+    for block in message.content:
+        if block.type == "tool_use":
+            return block.input.get("entries", [])
+    return []
+
+
+def build_deck(entries: list[dict], deck_name: str) -> genanki.Deck:
+    model = genanki.Model(
+        1607392319,
+        "Word2Anki Vocabulary",
+        fields=[{"name": n} for n in ("Word", "POS", "Definition", "ExampleEn", "ExampleZh")],
+        templates=[
+            {
+                "name": "Card 1",
+                "qfmt": "<div style='font-size:28px'>{{Word}}</div><div style='color:#888'>{{POS}}</div>",
+                "afmt": "{{FrontSide}}<hr id=answer>"
+                        "<div style='font-size:20px'>{{Definition}}</div>"
+                        "<div style='margin-top:12px'>{{ExampleEn}}</div>"
+                        "<div style='color:#888'>{{ExampleZh}}</div>",
+            }
+        ],
+    )
+    deck_id = int(hashlib.md5(deck_name.encode()).hexdigest()[:8], 16)
+    deck = genanki.Deck(deck_id, deck_name)
+    for e in entries:
+        deck.add_note(
+            genanki.Note(
+                model=model,
+                fields=[e["word"], e["pos"], e["definition"], e["example_en"], e["example_zh"]],
+            )
+        )
+    return deck
+
+
+def dedupe_entries(entries: list[dict], known: set[str]) -> list[dict]:
+    """Drop entries whose lemma is already known, or repeated within entries."""
+    result, seen_lemmas = [], set()
+    for e in entries:
+        lemma = e["lemma"].lower()
+        if lemma in known or lemma in seen_lemmas:
+            continue
+        seen_lemmas.add(lemma)
+        result.append(e)
+    return result
+
+
+def write_deck(entries: list[dict], deck_name: str, out_path: Path, seen_file: Path) -> dict:
+    """Dedupe against seen_file, write the .apkg if there's anything new, and
+    record the new lemmas. Returns {"card_count", "out_path", "words"}."""
+    known = load_seen(seen_file)
+    new_entries = dedupe_entries(entries, known)
+    if not new_entries:
+        return {"card_count": 0, "out_path": None, "words": []}
+
+    build_deck(new_entries, deck_name).write_to_file(str(out_path))
+    save_seen(seen_file, known | {e["lemma"].lower() for e in new_entries})
+    return {
+        "card_count": len(new_entries),
+        "out_path": str(out_path),
+        "words": [e["word"] for e in new_entries],
+    }
+
+
+def make_deck_from_files(
+    input_paths: list[Path],
+    deck_name: str,
+    out_path: Path,
+    seen_file: Path,
+    model: str = DEFAULT_MODEL,
+    client: anthropic.Anthropic | None = None,
+) -> dict:
+    """End-to-end: extract vocab from files (via the Claude API), then write_deck.
+
+    Returns a summary dict: {"card_count": int, "out_path": str, "words": [str, ...]}.
+    """
+    client = client or anthropic.Anthropic()
+    known = load_seen(seen_file)
+
+    all_entries: list[dict] = []
+    seen_this_run: set[str] = set()
+    for path in input_paths:
+        for chunk in chunks_for_file(path):
+            for entry in extract_entries(client, model, chunk, known | seen_this_run):
+                lemma = entry["lemma"].lower()
+                if lemma in known or lemma in seen_this_run:
+                    continue
+                seen_this_run.add(lemma)
+                all_entries.append(entry)
+
+    return write_deck(all_entries, deck_name, out_path, seen_file)
