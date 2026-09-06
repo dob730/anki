@@ -8,6 +8,26 @@
 # 可以重複執行。既有的 Claude Desktop 設定會先備份再合併,不會蓋掉你其他的設定。
 set -euo pipefail
 
+# 只有要用 make_vocab_deck 批次處理整本書時才需要 API key,平常用不到。
+API_KEY=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --api-key)
+      API_KEY="${2:-}"
+      [ -n "$API_KEY" ] || { echo "--api-key 後面要接金鑰" >&2; exit 1; }
+      shift 2
+      ;;
+    -h|--help)
+      sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *)
+      echo "不認得的參數:$1" >&2
+      exit 1
+      ;;
+  esac
+done
+
 REPO_URL="https://github.com/dob730/anki.git"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/Documents/anki}"
 CONFIG_DIR="$HOME/Library/Application Support/Claude"
@@ -60,7 +80,7 @@ else
   printf '{}' > "$CONFIG_FILE"
 fi
 
-CONFIG_FILE="$CONFIG_FILE" REPO_DIR="$REPO_DIR" "$REPO_DIR/.venv/bin/python" <<'PYEOF'
+CONFIG_FILE="$CONFIG_FILE" REPO_DIR="$REPO_DIR" API_KEY="$API_KEY" "$REPO_DIR/.venv/bin/python" <<'PYEOF'
 import json, os, sys
 from pathlib import Path
 
@@ -73,6 +93,9 @@ except json.JSONDecodeError:
 
 servers = config.setdefault("mcpServers", {})
 env = dict(servers.get("word2anki", {}).get("env", {}))
+if os.environ.get("API_KEY"):
+    env["ANTHROPIC_API_KEY"] = os.environ["API_KEY"]
+
 servers["word2anki"] = {
     "command": f"{repo}/.venv/bin/python",
     "args": [f"{repo}/mcp_server.py"],
