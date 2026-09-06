@@ -121,7 +121,7 @@ if [ -n "$MISSING" ]; then
 fi
 say "接下來:"
 say "    1. 完全結束 Claude Desktop 再重開(按 Cmd+Q,不是只關視窗)"
-say "    2. 把課本某一頁的照片拖進對話框"
-say "    3. 跟它說「把這頁的生字做成 Anki 卡片」"
-say "    4. 產生的 .apkg 檔點兩下就會匯入 Anki"
+say "    2. 開新對話,把課本某一頁的照片拖進去"
+say "    3. 跟它說「把這頁的生字做成 Anki 卡片」,它會產生一個 .apkg 牌組檔"
+say "    4. 到「下載」資料夾把那個 .apkg 點兩下,Anki 就會匯入"
 say ""
