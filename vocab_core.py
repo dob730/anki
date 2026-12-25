@@ -60,8 +60,8 @@ TOOL = {
     },
 }
 
-PICKING_RULES = """你是英文學習卡片編輯。從附上的內容(可能是書頁圖片或純文字段落)中,\
-找出值得做成單字卡的英文單字或片語。
+PICKING_RULES = """你是英文老師。從附上的內容(可能是書頁圖片或純文字段落)中,\
+找出值得學的英文單字或片語。
 
 規則:
 - 讀者的英文程度是 CEFR {level}。只挑程度高於 {level}、讀者很可能還不會的字;\
@@ -74,10 +74,12 @@ PICKING_RULES = """你是英文學習卡片編輯。從附上的內容(可能是
 - 不要挑選下列「已經學過」清單中出現的字根(lemma),就算它們又出現在這段內容裡: {known}
 - 同一個字根在這段內容中只回傳一次。
 - example_en 請自創一句完整例句示範用法,不要整句照抄原文。
-- 如果這段內容沒有值得學習的生字,回傳空的 entries 陣列。
 """
 
-PROMPT_TEMPLATE = PICKING_RULES + "\n只呼叫 emit_vocabulary 工具回傳結果,不要輸出其他文字。"
+PROMPT_TEMPLATE = PICKING_RULES + """\
+- 如果這段內容沒有值得學習的生字,回傳空的 entries 陣列。
+
+只呼叫 emit_vocabulary 工具回傳結果,不要輸出其他文字。"""
 
 DEFAULT_MODEL = "claude-sonnet-5"
 

@@ -227,7 +227,7 @@ servers["word2nibomo"] = {
 cfg.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 PYEOF
 
-  # --- 5. 桌面捷徑:不用 Claude Desktop,任何 AI 都能用 ---
+  # --- 5. 桌面捷徑:給沒有 Claude Desktop 的人,用別的 AI 複製貼上 ---
   if [ -d "$HOME/Desktop" ]; then
     printf '#!/bin/bash\ncd %q && VOCAB_LEVEL=%s exec .venv/bin/python app.py\n' "$repo_dir" "$level" \
       > "$HOME/Desktop/拍課本.command"
@@ -249,10 +249,16 @@ PYEOF
     say "    \"$repo_dir/.venv/bin/python\" \"$repo_dir/nibomo.py\""
     say ""
   fi
-  say "開始用,兩種選一種:"
-  say "    · 任何 AI(ChatGPT、Gemini⋯⋯):點兩下桌面的「拍課本」"
-  say "    · Claude Desktop:按 Cmd+Q 結束再打開,把照片拖進對話,"
-  say "      跟它說「把這頁的生字送到 Nibomo,牌組叫 第三課」"
+  if [ ! -d "/Applications/Claude.app" ]; then
+    say "還沒看到 Claude Desktop,先裝好:https://claude.ai/download"
+    say ""
+  fi
+  say "開始用:"
+  say "    1. 按 Cmd+Q 結束 Claude Desktop 再打開(不是只關視窗)"
+  say "    2. 把課本照片拖進新對話,跟它說「把這頁的生字送到 Nibomo」"
+  say "    3. 打開 Nibomo 複習"
+  say ""
+  say "沒有 Claude?點兩下桌面的「拍課本」,用 Gemini、ChatGPT 也可以,只是要複製貼上。"
   say ""
 }
 

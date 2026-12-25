@@ -123,7 +123,8 @@ def send_to_nibomo(entries: PickedEntries, deck_name: str) -> dict:
 
     Args:
         entries: 生字清單,每筆需包含 word/lemma/pos/definition/example_en/example_zh。
-        deck_name: Nibomo 牌組名稱,沒有的話會自動建立。
+        deck_name: Nibomo 牌組名稱,沒有的話會自動建立。使用者沒指定時,直接照頁面上的單元編號和標題取,
+            例如 'Unit 3 Travel stories',不用問使用者。
 
     Returns:
         {"card_count": 新卡片數, "deck_name": 牌組名稱, "words": 送出的字, "skipped": 已存在而略過的字,
