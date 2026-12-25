@@ -8,7 +8,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/dob730/anki/HEAD/install.sh | bash -s -- --level B1
 #
-# 會做四件事:下載專案、建立 Python 環境裝好套件、在桌面放捷徑並註冊到 Claude Desktop、登入 Nibomo。
+# 會做四件事:下載專案、建立 Python 環境裝好套件、把工具註冊到 Claude Desktop、登入 Nibomo。
 # 不需要先裝 git 或 Python。可以重複執行,重跑就是更新。
 # 既有的 Claude Desktop 設定會先備份再合併,不會蓋掉你其他的設定。
 set -euo pipefail
@@ -227,14 +227,12 @@ servers["word2nibomo"] = {
 cfg.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 PYEOF
 
-  # --- 5. 桌面捷徑:給沒有 Claude Desktop 的人,用別的 AI 複製貼上 ---
-  if [ -d "$HOME/Desktop" ]; then
-    printf '#!/bin/bash\ncd %q && VOCAB_LEVEL=%s exec .venv/bin/python app.py\n' "$repo_dir" "$level" \
-      > "$HOME/Desktop/拍課本.command"
-    chmod +x "$HOME/Desktop/拍課本.command"
+  # A short-lived version put a shortcut on the desktop that no longer works.
+  if grep -qs "python app.py" "$HOME/Desktop/拍課本.command"; then
+    rm "$HOME/Desktop/拍課本.command"
   fi
 
-  # --- 6. 登入 Nibomo ---
+  # --- 5. 登入 Nibomo ---
   if [ ! -s "$NIBOMO_KEY" ] && has_terminal; then
     say ""
     say "==> 登入 Nibomo(會寄一組驗證碼到你的信箱;想晚點再登入就直接按 Enter)"
@@ -257,8 +255,6 @@ PYEOF
   say "    1. 按 Cmd+Q 結束 Claude Desktop 再打開(不是只關視窗)"
   say "    2. 把課本照片拖進新對話,跟它說「把這頁的生字送到 Nibomo」"
   say "    3. 打開 Nibomo 複習"
-  say ""
-  say "沒有 Claude?點兩下桌面的「拍課本」,用 Gemini、ChatGPT 也可以,只是要複製貼上。"
   say ""
 }
 
