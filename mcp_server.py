@@ -12,6 +12,10 @@ Two ways to use it:
    and call `make_vocab_deck` - this has the server itself call the Claude
    API to do the reading, so it needs ANTHROPIC_API_KEY configured.
 
+`send_to_nibomo` takes the same entries as `build_deck_from_entries` but puts
+the cards straight into the Nibomo app instead of writing a file. Run
+nibomo.py once in a terminal to log in first.
+
 Setup (Claude Desktop, claude_desktop_config.json):
     {
       "mcpServers": {
@@ -26,8 +30,10 @@ Setup (Claude Desktop, claude_desktop_config.json):
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, Field
 
+import nibomo
 import vocab_core as core
 
 mcp = MCPServer("word2anki")
@@ -83,6 +89,32 @@ def build_deck_from_entries(
     resolved_out, resolved_seen = _resolve(out_path, seen_file, deck_name)
     entry_dicts = [e.model_dump() for e in entries]
     return core.write_deck(entry_dicts, deck_name, resolved_out, resolved_seen)
+
+
+@mcp.tool()
+def send_to_nibomo(entries: list[VocabEntry], deck_name: str) -> dict:
+    """把已經整理好的生字清單直接送進 Nibomo App,iPhone 和 Mac 同步後就能複習,不產生檔案。
+
+    用途:使用者說要送到 Nibomo 時用這個;要 Anki 檔案時才用 build_deck_from_entries。
+    已經在 Nibomo 裡的字會自動略過。以前只做過 Anki 卡片的字不算,照樣會送。
+    失敗時重送同一批是安全的,不會產生重複的卡片。
+
+    Args:
+        entries: 生字清單,每筆需包含 word/lemma/pos/definition/example_en/example_zh。
+        deck_name: Nibomo 牌組名稱,沒有的話會自動建立。
+
+    Returns:
+        {"card_count": 新卡片數, "deck_name": 牌組名稱, "words": 送出的字, "skipped": 已存在而略過的字}。
+    """
+    entry_dicts = core.dedupe_entries([e.model_dump() for e in entries], set())
+    try:
+        result = nibomo.send_entries(entry_dicts, deck_name)
+    except nibomo.NibomoError as e:
+        # Only ToolError messages reach the client; other exceptions are masked.
+        raise ToolError(str(e)) from e
+    known = core.load_seen(DEFAULT_SEEN_FILE)
+    core.save_seen(DEFAULT_SEEN_FILE, known | {e["lemma"].lower() for e in entry_dicts})
+    return result
 
 
 @mcp.tool()
