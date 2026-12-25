@@ -91,6 +91,8 @@ def build_deck_from_entries(
 ) -> dict:
     """把已經整理好的生字清單包成 Anki .apkg 牌組。
 
+    只有使用者明確說要 Anki 或 .apkg 檔案時才用這個;一般要做單字卡時用 send_to_nibomo。
+
     用途:你(Claude)已經直接看過使用者貼在對話裡的圖片或文字、自己挑出生字、
     寫好釋義和例句了,不需要再呼叫任何 API,直接把整理好的清單丟進這個工具產生檔案。
 
@@ -114,7 +116,8 @@ def build_deck_from_entries(
 def send_to_nibomo(entries: PickedEntries, deck_name: str) -> dict:
     """把已經整理好的生字清單直接送進 Nibomo App,iPhone 和 Mac 同步後就能複習,不產生檔案。
 
-    用途:使用者說要送到 Nibomo 時用這個;要 Anki 檔案時才用 build_deck_from_entries。
+    用途:使用者要做單字卡時預設用這個,不必再問要哪一種。只有使用者明確說要 Anki 檔案時,
+    才改用 build_deck_from_entries。
     已經在 Nibomo 裡的字會自動略過。以前只做過 Anki 卡片的字不算,照樣會送。
     失敗時重送同一批是安全的,不會產生重複的卡片。
 
@@ -136,6 +139,26 @@ def send_to_nibomo(entries: PickedEntries, deck_name: str) -> dict:
     known = core.load_seen(DEFAULT_SEEN_FILE)
     core.save_seen(DEFAULT_SEEN_FILE, known | {e["lemma"].lower() for e in entry_dicts})
     return {**result, "too_common": too_common}
+
+
+@mcp.tool()
+def delete_nibomo_deck(deck_name: str, confirm_count: int | None = None) -> dict:
+    """永久刪除 Nibomo 的一個牌組,連同裡面所有的卡片和複習進度,無法復原。
+
+    先不帶 confirm_count 呼叫一次,只會回報牌組裡有哪些卡片,不會刪除。
+    使用者確認要刪這個牌組和這個張數後,再把張數填進 confirm_count 真正刪除。
+
+    Args:
+        deck_name: 牌組名稱,要和 Nibomo 裡的完全一樣。
+        confirm_count: 使用者確認要刪除的卡片張數;和實際張數不同就不會刪。
+
+    Returns:
+        {"deleted": 是否已刪除, "deck_name": 牌組名稱, "card_count": 卡片數, "words": 卡片上的字}。
+    """
+    try:
+        return nibomo.delete_deck(deck_name, confirm_count)
+    except nibomo.NibomoError as e:
+        raise ToolError(str(e)) from e
 
 
 @mcp.tool()

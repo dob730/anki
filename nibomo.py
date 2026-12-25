@@ -172,6 +172,46 @@ def send_entries(entries: list[dict], deck_name: str) -> dict:
     return {"card_count": len(sent), "deck_name": deck_name, "words": sent, "skipped": skipped}
 
 
+def delete_deck(deck_name: str, confirm_count: int | None = None) -> dict:
+    """Delete a deck and every card carrying its tag.
+
+    Nibomo keeps the cards when only the deck is deleted, so both must go.
+    Nothing is deleted unless confirm_count equals the current card count.
+
+    Returns {"deleted", "deck_name", "card_count", "words"}.
+    """
+    key = _load_key()
+    deck_name = _one_line(deck_name)
+    has_deck = f"name = {_quote(deck_name)}"
+    has_tag = f"tags OVERLAP ({_quote(deck_name)})"
+
+    cards: list[dict] = []
+    while True:
+        page = _query(
+            key,
+            f"SELECT card_id, front_text FROM cards WHERE {has_tag} "
+            f"ORDER BY card_id LIMIT {MAX_ROWS} OFFSET {len(cards)}",
+        )
+        cards += page["rows"]
+        if not page["hasMore"]:
+            break
+    decks = _query(key, f"SELECT deck_id FROM decks WHERE {has_deck} LIMIT 1")["rows"]
+    if not cards and not decks:
+        raise NibomoError(f"Nibomo 裡找不到牌組「{deck_name}」")
+
+    result = {"deck_name": deck_name, "card_count": len(cards), "words": [c["front_text"] for c in cards]}
+    if confirm_count != len(cards):
+        return {"deleted": False, **result}
+
+    # The deck goes last, so a failure partway leaves it there to retry.
+    for start in range(0, len(cards), MAX_ROWS):
+        ids = ", ".join(_quote(c["card_id"]) for c in cards[start:start + MAX_ROWS])
+        _execute(key, f"DELETE FROM cards WHERE card_id IN ({ids})")
+    if decks:
+        _execute(key, f"DELETE FROM decks WHERE {has_deck}")
+    return {"deleted": True, **result}
+
+
 def _choose_workspace(key: str) -> str:
     workspaces = _request("GET", f"{API_BASE}/agent/workspaces?limit=100", key=key)["workspaces"]
     if not workspaces:
@@ -192,6 +232,8 @@ def _choose_workspace(key: str) -> str:
 def login() -> None:
     auth = _request("GET", f"{API_BASE}/")["authentication"]
     email = input("Nibomo 帳號的 email:").strip()
+    if not email:
+        raise NibomoError("沒有輸入 email,先略過登入。")
     challenge = _request("POST", auth["sendCodeUrl"], {"email": email})
     while True:
         code = input("信箱收到的 8 位數驗證碼(3 分鐘內有效):").strip()

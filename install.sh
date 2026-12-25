@@ -4,7 +4,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/dob730/anki/HEAD/install.sh | bash
 #
-# 會做三件事:下載專案、建立 Python 環境裝好套件、把工具註冊到 Claude Desktop。
+# 會做四件事:下載專案、建立 Python 環境裝好套件、把工具註冊到 Claude Desktop、登入 Nibomo。
 # 不需要先裝 git 或 Python。可以重複執行,重跑就是更新。
 # 既有的 Claude Desktop 設定會先備份再合併,不會蓋掉你其他的設定。
 set -euo pipefail
@@ -19,6 +19,7 @@ if [ -z "${INSTALL_DIR:-}" ]; then
 fi
 CONFIG_DIR="$HOME/Library/Application Support/Claude"
 CONFIG_FILE="$CONFIG_DIR/claude_desktop_config.json"
+NIBOMO_KEY="$HOME/.word2anki_nibomo_key"
 PYTHON_DIRS="/opt/homebrew/bin:/usr/local/bin:/Library/Frameworks/Python.framework/Versions/Current/bin"
 
 say()  { printf '%s\n' "$*"; }
@@ -38,6 +39,7 @@ USAGE
 }
 
 valid_level() { case "$1" in A1|A2|B1|B2|C1|C2) return 0 ;; *) return 1 ;; esac; }
+has_terminal() { { : </dev/tty; } 2>/dev/null; }
 upper()       { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
 
 # Print a Python 3.10+ if there is one. macOS itself only ships 3.9, and without
@@ -66,7 +68,7 @@ saved_level() {
 # Everything runs from main, called on the last line, so a download that is cut
 # off halfway through "curl | bash" does nothing instead of half an install.
 main() {
-  local api_key="" level="" answer="" default_level script_dir="" repo_dir python backup missing=""
+  local api_key="" level="" answer="" default_level script_dir="" repo_dir python backup
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -92,7 +94,7 @@ main() {
     default_level="$(saved_level)"
     level="${default_level:-B2}"
     # Under "curl | bash" stdin is the script itself, so ask on the terminal.
-    if { : </dev/tty; } 2>/dev/null; then
+    if has_terminal; then
       say "你的英文程度?只會挑比這個程度難的字。"
       say "    A2 國中  B1 高中  B2 大學/多益 785+  C1 進階/多益 945+"
       printf '輸入 A1/A2/B1/B2/C1/C2(直接按 Enter 用 %s):' "$level"
@@ -193,27 +195,30 @@ servers["word2anki"] = {
 cfg.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 PYEOF
 
-  # --- 5. 檢查其他需要的 App ---
-  [ -d "/Applications/Claude.app" ] || missing="$missing\n    · Claude Desktop — https://claude.ai/download"
-  [ -d "/Applications/Anki.app" ]   || missing="$missing\n    · Anki(用 Nibomo 的話不需要) — https://apps.ankiweb.net"
+  # --- 5. 登入 Nibomo ---
+  if [ ! -s "$NIBOMO_KEY" ] && has_terminal; then
+    say ""
+    say "==> 登入 Nibomo(會寄一組驗證碼到你的信箱;想晚點再登入就直接按 Enter)"
+    "$repo_dir/.venv/bin/python" "$repo_dir/nibomo.py" </dev/tty || true
+  fi
 
   say ""
   say "✓ 安裝完成"
   say ""
-  if [ -n "$missing" ]; then
-    say "還缺這些 App,裝好再用:"
-    printf "%b\n" "$missing"
+  if [ ! -d "/Applications/Claude.app" ]; then
+    say "還沒看到 Claude Desktop,先裝好再用:https://claude.ai/download"
+    say ""
+  fi
+  if [ ! -s "$NIBOMO_KEY" ]; then
+    say "還沒登入 Nibomo。準備好之後,在終端機貼上這一行:"
+    say "    \"$repo_dir/.venv/bin/python\" \"$repo_dir/nibomo.py\""
     say ""
   fi
   say "接下來:"
   say "    1. 完全結束 Claude Desktop 再重開(按 Cmd+Q,不是只關視窗)"
   say "    2. 開新對話,把課本某一頁的照片拖進去"
-  say "    3. 跟它說「把這頁的生字做成 Anki 卡片」,它會產生一個 .apkg 牌組檔"
-  say "    4. 到「下載」資料夾把那個 .apkg 點兩下,Anki 就會匯入"
-  say ""
-  say "想改用 Nibomo(iPhone 和 Mac 同步),先在終端機登入一次:"
-  say "    \"$repo_dir/.venv/bin/python\" \"$repo_dir/nibomo.py\""
-  say "之後跟 Claude 說「把這頁的生字送到 Nibomo」就行。"
+  say "    3. 跟它說「把這頁的生字送到 Nibomo,牌組叫 第三課」"
+  say "    4. 打開手機或電腦上的 Nibomo,同步之後就能複習"
   say ""
 }
 
