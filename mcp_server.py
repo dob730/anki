@@ -28,6 +28,7 @@ Setup (Claude Desktop, claude_desktop_config.json):
     }
 """
 from pathlib import Path
+from typing import Annotated, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -49,6 +50,23 @@ class VocabEntry(BaseModel):
     definition: str = Field(description="簡潔的繁體中文釋義")
     example_en: str = Field(description="一句自創、使用該詞的英文例句")
     example_zh: str = Field(description="example_en 的繁體中文翻譯")
+    keep_common: bool = Field(default=False, description=core.KEEP_COMMON_DESCRIPTION)
+
+
+# When Claude picks the words itself, the tool schema is the only place it can
+# learn the user's standard, so the defaults are spelled out here.
+PickedEntries = Annotated[
+    list[VocabEntry],
+    Field(
+        description=(
+            f"生字清單。挑字標準(使用者在對話中另有要求時,以使用者為準):"
+            f"使用者的英文程度是 CEFR {core.DEFAULT_LEVEL},只挑高於這個程度的字,"
+            f"除非較簡單的字在文中有特殊用法;每頁最多 {core.DEFAULT_MAX_PER_PAGE} 個,"
+            "優先挑最值得學的,不必湊滿;跳過人名、地名等專有名詞。"
+            "使用者直接指定的字一律收錄,不受以上限制,並把 keep_common 設為 true。"
+        )
+    ),
+]
 
 
 def _resolve(out_path: str | None, seen_file: str | None, deck_name: str) -> tuple[Path, Path]:
@@ -66,7 +84,7 @@ def _resolve(out_path: str | None, seen_file: str | None, deck_name: str) -> tup
 
 @mcp.tool()
 def build_deck_from_entries(
-    entries: list[VocabEntry],
+    entries: PickedEntries,
     deck_name: str,
     out_path: str | None = None,
     seen_file: str | None = None,
@@ -83,16 +101,17 @@ def build_deck_from_entries(
         seen_file: 記錄已學過字根的檔案路徑,用於跨次去重;不填則用固定的家目錄檔案。
 
     Returns:
-        {"card_count": 新卡片數, "out_path": 產生的檔案路徑, "words": 新字清單}。
-        card_count 為 0 代表這批字都已經學過,沒有產生檔案。
+        {"card_count": 新卡片數, "out_path": 產生的檔案路徑, "words": 新字清單, "too_common": 太常見而濾掉的字}。
+        card_count 為 0 代表這批字都已經學過或太常見,沒有產生檔案。
     """
     resolved_out, resolved_seen = _resolve(out_path, seen_file, deck_name)
-    entry_dicts = [e.model_dump() for e in entries]
-    return core.write_deck(entry_dicts, deck_name, resolved_out, resolved_seen)
+    entry_dicts, too_common = core.split_common([e.model_dump() for e in entries])
+    result = core.write_deck(entry_dicts, deck_name, resolved_out, resolved_seen)
+    return {**result, "too_common": too_common}
 
 
 @mcp.tool()
-def send_to_nibomo(entries: list[VocabEntry], deck_name: str) -> dict:
+def send_to_nibomo(entries: PickedEntries, deck_name: str) -> dict:
     """把已經整理好的生字清單直接送進 Nibomo App,iPhone 和 Mac 同步後就能複習,不產生檔案。
 
     用途:使用者說要送到 Nibomo 時用這個;要 Anki 檔案時才用 build_deck_from_entries。
@@ -104,9 +123,11 @@ def send_to_nibomo(entries: list[VocabEntry], deck_name: str) -> dict:
         deck_name: Nibomo 牌組名稱,沒有的話會自動建立。
 
     Returns:
-        {"card_count": 新卡片數, "deck_name": 牌組名稱, "words": 送出的字, "skipped": 已存在而略過的字}。
+        {"card_count": 新卡片數, "deck_name": 牌組名稱, "words": 送出的字, "skipped": 已存在而略過的字,
+        "too_common": 太常見而濾掉的字}。
     """
-    entry_dicts = core.dedupe_entries([e.model_dump() for e in entries], set())
+    kept, too_common = core.split_common([e.model_dump() for e in entries])
+    entry_dicts = core.dedupe_entries(kept, set())
     try:
         result = nibomo.send_entries(entry_dicts, deck_name)
     except nibomo.NibomoError as e:
@@ -114,7 +135,7 @@ def send_to_nibomo(entries: list[VocabEntry], deck_name: str) -> dict:
         raise ToolError(str(e)) from e
     known = core.load_seen(DEFAULT_SEEN_FILE)
     core.save_seen(DEFAULT_SEEN_FILE, known | {e["lemma"].lower() for e in entry_dicts})
-    return result
+    return {**result, "too_common": too_common}
 
 
 @mcp.tool()
@@ -123,6 +144,8 @@ def make_vocab_deck(
     deck_name: str,
     out_path: str | None = None,
     seen_file: str | None = None,
+    level: Literal["A1", "A2", "B1", "B2", "C1", "C2"] = core.DEFAULT_LEVEL,
+    max_per_page: Annotated[int, Field(ge=1)] = core.DEFAULT_MAX_PER_PAGE,
 ) -> dict:
     """從硬碟上的書頁圖片或文件(pdf/docx/txt/md/jpg/png/webp/gif)萃取生字,
     產生 Anki .apkg 牌組。這個工具會自己呼叫 Claude API 處理每一頁,
@@ -133,9 +156,11 @@ def make_vocab_deck(
         deck_name: Anki 牌組名稱,可用 '::' 做巢狀牌組,例如 'Book::Sapiens::Ch1'。
         out_path: 輸出 .apkg 的路徑,不填則依牌組名稱存到使用者的「下載」資料夾。
         seen_file: 記錄已學過字根的檔案路徑,用於跨次去重;不填則用固定的家目錄檔案。
+        level: 使用者的 CEFR 英文程度,只挑高於這個程度的字。
+        max_per_page: 每頁最多幾張卡。圖片和 PDF 以頁計;txt/md/docx 沒有頁,以每段約 6000 字元計。
 
     Returns:
-        {"card_count": 新卡片數, "out_path": 產生的檔案路徑, "words": 新字清單}。
+        {"card_count": 新卡片數, "out_path": 產生的檔案路徑, "words": 新字清單, "too_common": 太常見而濾掉的字}。
     """
     paths = [Path(p).expanduser() for p in file_paths]
     missing = [str(p) for p in paths if not p.exists()]
@@ -143,7 +168,9 @@ def make_vocab_deck(
         raise FileNotFoundError(f"找不到檔案: {', '.join(missing)}")
 
     resolved_out, resolved_seen = _resolve(out_path, seen_file, deck_name)
-    return core.make_deck_from_files(paths, deck_name, resolved_out, resolved_seen)
+    return core.make_deck_from_files(
+        paths, deck_name, resolved_out, resolved_seen, level=level, max_per_page=max_per_page
+    )
 
 
 @mcp.tool()

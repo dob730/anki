@@ -10,6 +10,7 @@ import anthropic
 import genanki
 import pymupdf
 from docx import Document
+from wordfreq import zipf_frequency
 
 IMAGE_MEDIA_TYPES = {
     ".jpg": "image/jpeg",
@@ -18,6 +19,11 @@ IMAGE_MEDIA_TYPES = {
     ".webp": "image/webp",
     ".gif": "image/gif",
 }
+
+KEEP_COMMON_DESCRIPTION = (
+    "程式會自動濾掉太常見的字。只有當這個字在文中是特殊、不常見的用法,"
+    "或使用者直接指定要這個字時,才設為 true 來保留它;其他情況一律 false。"
+)
 
 TOOL = {
     "name": "emit_vocabulary",
@@ -36,6 +42,7 @@ TOOL = {
                         "definition": {"type": "string", "description": "簡潔的繁體中文釋義"},
                         "example_en": {"type": "string", "description": "一句你自創、使用該詞的英文例句"},
                         "example_zh": {"type": "string", "description": "example_en 的繁體中文翻譯"},
+                        "keep_common": {"type": "boolean", "description": KEEP_COMMON_DESCRIPTION},
                     },
                     "required": ["word", "lemma", "pos", "definition", "example_en", "example_zh"],
                 },
@@ -49,6 +56,10 @@ PROMPT_TEMPLATE = """你是英文學習卡片編輯。從附上的內容(可能�
 找出值得做成單字卡的英文單字或片語。
 
 規則:
+- 讀者的英文程度是 CEFR {level}。只挑程度高於 {level}、讀者很可能還不會的字;\
+{level} 以下的字一律跳過,除非它在文中有特殊、不常見的用法。
+- 最多回傳 {max_per_page} 個,依值得學習的程度由高到低排列。這是上限,不必湊滿。
+- 跳過人名、地名等專有名詞。
 - 跳過最基礎的高頻功能詞、代名詞、冠詞、極簡單單字(the/a/is/dog/cat 等),\
 除非它在文中有特殊、不常見的用法。
 - 不要挑選下列「已經學過」清單中出現的字根(lemma),就算它們又出現在這段內容裡: {known}
@@ -59,6 +70,14 @@ PROMPT_TEMPLATE = """你是英文學習卡片編輯。從附上的內容(可能�
 只呼叫 emit_vocabulary 工具回傳結果,不要輸出其他文字。"""
 
 DEFAULT_MODEL = "claude-sonnet-5"
+
+CEFR_LEVELS = ("A1", "A2", "B1", "B2", "C1", "C2")
+DEFAULT_LEVEL = "B2"
+DEFAULT_MAX_PER_PAGE = 10
+
+# Words scoring above this are too common to teach a reader of that level.
+# Zipf scale: 7 is "the", 4 is once per 100,000 words, 0 is not in the data.
+MAX_ZIPF = {"A1": 5.7, "A2": 5.3, "B1": 4.9, "B2": 4.4, "C1": 4.0, "C2": 3.5}
 
 
 def load_seen(path: Path) -> set[str]:
@@ -110,7 +129,8 @@ def chunks_for_file(path: Path) -> list[dict]:
             for page in doc:
                 text = page.get_text().strip()
                 if len(text) > 20:
-                    chunks.extend({"type": "text", "text": t} for t in chunk_text(text))
+                    # One chunk per page, so the per-page limit really is per page.
+                    chunks.append({"type": "text", "text": text})
                 else:
                     png_bytes = page.get_pixmap(dpi=200).tobytes("png")
                     chunks.append(image_chunk(png_bytes, "image/png"))
@@ -119,8 +139,17 @@ def chunks_for_file(path: Path) -> list[dict]:
     raise ValueError(f"不支援的檔案類型: {path}")
 
 
-def extract_entries(client: anthropic.Anthropic, model: str, chunk: dict, known: set[str]) -> list[dict]:
-    prompt = PROMPT_TEMPLATE.format(known=", ".join(sorted(known)) or "(無)")
+def extract_entries(
+    client: anthropic.Anthropic,
+    model: str,
+    chunk: dict,
+    known: set[str],
+    level: str = DEFAULT_LEVEL,
+    max_per_page: int = DEFAULT_MAX_PER_PAGE,
+) -> list[dict]:
+    prompt = PROMPT_TEMPLATE.format(
+        known=", ".join(sorted(known)) or "(無)", level=level, max_per_page=max_per_page
+    )
     message = client.messages.create(
         model=model,
         max_tokens=4096,
@@ -162,6 +191,27 @@ def build_deck(entries: list[dict], deck_name: str) -> genanki.Deck:
     return deck
 
 
+def is_too_common(entry: dict, level: str = DEFAULT_LEVEL) -> bool:
+    if entry.get("keep_common"):
+        return False
+    lemma = entry["lemma"].strip()
+    # Phrases are made of common words, so their score says nothing useful.
+    if not lemma.isalpha():
+        return False
+    return zipf_frequency(lemma, "en") > MAX_ZIPF[level]
+
+
+def split_common(entries: list[dict], level: str = DEFAULT_LEVEL) -> tuple[list[dict], list[str]]:
+    """Separate entries worth keeping from words too common for this level."""
+    kept, too_common = [], []
+    for e in entries:
+        if is_too_common(e, level):
+            too_common.append(e["word"])
+        else:
+            kept.append(e)
+    return kept, too_common
+
+
 def dedupe_entries(entries: list[dict], known: set[str]) -> list[dict]:
     """Drop entries whose lemma is already known, or repeated within entries."""
     result, seen_lemmas = [], set()
@@ -198,23 +248,38 @@ def make_deck_from_files(
     seen_file: Path,
     model: str = DEFAULT_MODEL,
     client: anthropic.Anthropic | None = None,
+    level: str = DEFAULT_LEVEL,
+    max_per_page: int = DEFAULT_MAX_PER_PAGE,
 ) -> dict:
     """End-to-end: extract vocab from files (via the Claude API), then write_deck.
 
-    Returns a summary dict: {"card_count": int, "out_path": str, "words": [str, ...]}.
+    level is the reader's CEFR level; only words above it are picked.
+    max_per_page caps cards per image or PDF page, or per ~6000-character
+    section for formats without pages (txt/md/docx).
+
+    Returns {"card_count", "out_path", "words", "too_common"}.
     """
+    if level not in CEFR_LEVELS:
+        raise ValueError(f"不支援的程度: {level}(可用: {', '.join(CEFR_LEVELS)})")
+    if max_per_page < 1:
+        raise ValueError("每頁上限必須至少是 1")
+
     client = client or anthropic.Anthropic()
     known = load_seen(seen_file)
 
     all_entries: list[dict] = []
+    too_common: set[str] = set()
     seen_this_run: set[str] = set()
     for path in input_paths:
         for chunk in chunks_for_file(path):
-            for entry in extract_entries(client, model, chunk, known | seen_this_run):
-                lemma = entry["lemma"].lower()
-                if lemma in known or lemma in seen_this_run:
-                    continue
-                seen_this_run.add(lemma)
-                all_entries.append(entry)
+            already = known | seen_this_run
+            entries = extract_entries(client, model, chunk, already, level, max_per_page)
+            entries, common = split_common(entries, level)
+            too_common |= {w.lower() for w in common}
+            # The prompt asks for the limit too, but the model may overshoot it.
+            new_entries = dedupe_entries(entries, already)[:max_per_page]
+            seen_this_run |= {e["lemma"].lower() for e in new_entries}
+            all_entries.extend(new_entries)
 
-    return write_deck(all_entries, deck_name, out_path, seen_file)
+    result = write_deck(all_entries, deck_name, out_path, seen_file)
+    return {**result, "too_common": sorted(too_common)}

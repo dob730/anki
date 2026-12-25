@@ -24,13 +24,22 @@ def main() -> None:
     ap.add_argument("-o", "--out", type=Path, help="輸出 .apkg 路徑(預設依牌組名稱產生)")
     ap.add_argument("--seen-file", type=Path, default=Path("seen_words.txt"), help="已學過字根的記錄檔,用於跨次去重")
     ap.add_argument("--model", default=core.DEFAULT_MODEL)
+    ap.add_argument("--level", type=str.upper, choices=core.CEFR_LEVELS, default=core.DEFAULT_LEVEL,
+                    help="你的 CEFR 程度,只挑高於這個程度的字(預設 %(default)s)")
+    ap.add_argument("--max-per-page", type=int, default=core.DEFAULT_MAX_PER_PAGE,
+                    help="每頁最多幾張卡;txt/md/docx 以每段約 6000 字元計(預設 %(default)s)")
     args = ap.parse_args()
+    if args.max_per_page < 1:
+        ap.error("--max-per-page 必須至少是 1")
 
     out_path = args.out or Path(args.deck.replace("::", "_").replace(" ", "_") + ".apkg")
     for path in args.inputs:
         print(f"[{path.name}] 讀取中...", file=sys.stderr)
 
-    result = core.make_deck_from_files(args.inputs, args.deck, out_path, args.seen_file, args.model)
+    result = core.make_deck_from_files(
+        args.inputs, args.deck, out_path, args.seen_file, args.model,
+        level=args.level, max_per_page=args.max_per_page,
+    )
 
     if result["card_count"] == 0:
         print("沒有找到新的生字,沒有產生牌組。", file=sys.stderr)
