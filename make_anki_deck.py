@@ -5,7 +5,7 @@ into an Anki deck (.apkg) of vocabulary cards.
 
 Usage:
     export ANTHROPIC_API_KEY=sk-...
-    python word2anki.py chapter1.pdf photo_of_page.jpg -d "Book: Sapiens Ch1"
+    python make_anki_deck.py chapter1.pdf photo_of_page.jpg -d "Book: Sapiens Ch1"
 
 Repeated runs against the same --seen-file skip words you already made
 cards for, so you can feed in a book chapter by chapter over time.

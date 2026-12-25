@@ -1,6 +1,6 @@
 """
 Shared logic for turning book pages / documents into Anki vocabulary cards.
-Used by both word2anki.py (CLI) and mcp_server.py (MCP tool).
+Used by both make_anki_deck.py (CLI) and mcp_server.py (MCP tool).
 """
 import base64
 import hashlib
@@ -60,7 +60,7 @@ TOOL = {
     },
 }
 
-PROMPT_TEMPLATE = """你是英文學習卡片編輯。從附上的內容(可能是書頁圖片或純文字段落)中,\
+PICKING_RULES = """你是英文學習卡片編輯。從附上的內容(可能是書頁圖片或純文字段落)中,\
 找出值得做成單字卡的英文單字或片語。
 
 規則:
@@ -75,14 +75,15 @@ PROMPT_TEMPLATE = """你是英文學習卡片編輯。從附上的內容(可能�
 - 同一個字根在這段內容中只回傳一次。
 - example_en 請自創一句完整例句示範用法,不要整句照抄原文。
 - 如果這段內容沒有值得學習的生字,回傳空的 entries 陣列。
+"""
 
-只呼叫 emit_vocabulary 工具回傳結果,不要輸出其他文字。"""
+PROMPT_TEMPLATE = PICKING_RULES + "\n只呼叫 emit_vocabulary 工具回傳結果,不要輸出其他文字。"
 
 DEFAULT_MODEL = "claude-sonnet-5"
 
 CEFR_LEVELS = ("A1", "A2", "B1", "B2", "C1", "C2")
 # install.sh stores each user's own level in the Claude Desktop config.
-DEFAULT_LEVEL = os.environ.get("WORD2ANKI_LEVEL", "").strip().upper()
+DEFAULT_LEVEL = os.environ.get("VOCAB_LEVEL", "").strip().upper()
 if DEFAULT_LEVEL not in CEFR_LEVELS:
     DEFAULT_LEVEL = "B2"
 DEFAULT_MAX_PER_PAGE = 10
@@ -90,6 +91,8 @@ DEFAULT_MAX_PER_PAGE = 10
 # Words scoring above this are too common to teach a reader of that level.
 # Zipf scale: 7 is "the", 4 is once per 100,000 words, 0 is not in the data.
 MAX_ZIPF = {"A1": 5.3, "A2": 4.9, "B1": 4.5, "B2": 4.0, "C1": 3.7, "C2": 3.5}
+
+DEFAULT_SEEN_FILE = Path.home() / ".word2nibomo_seen_words.txt"
 
 # An excerpt of wordfreq, whose full data is a 57 MB download. It only holds
 # words scoring above 3.5, so a threshold below that needs a longer list.

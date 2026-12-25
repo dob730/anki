@@ -18,7 +18,7 @@ import urllib.request
 from pathlib import Path
 
 API_BASE = "https://api.nibomo.com/v1"
-KEY_FILE = Path.home() / ".word2anki_nibomo_key"
+KEY_FILE = Path.home() / ".word2nibomo_key"
 LOGIN_COMMAND = f"{sys.executable} {Path(__file__).resolve()}"
 
 # Nibomo accepts at most 100 rows per SQL statement, for reads and writes alike.
@@ -42,7 +42,7 @@ def _ssl_context() -> ssl.SSLContext:
 
 
 def _request(method: str, url: str, body: dict | None = None, key: str | None = None) -> dict:
-    headers = {"Content-Type": "application/json", "User-Agent": "word2anki"}
+    headers = {"Content-Type": "application/json", "User-Agent": "word2nibomo"}
     if key:
         headers["Authorization"] = f"ApiKey {key}"
     data = json.dumps(body).encode() if body is not None else None
@@ -241,7 +241,7 @@ def login() -> None:
             created = _request(
                 "POST",
                 auth["verifyCodeUrl"],
-                {"code": code, "otpSessionToken": challenge["otpSessionToken"], "label": "word2anki"},
+                {"code": code, "otpSessionToken": challenge["otpSessionToken"], "label": "word2nibomo"},
             )
             break
         except NibomoError as e:

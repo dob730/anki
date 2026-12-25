@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 #
-# word2anki 一鍵安裝(macOS)。在終端機貼上這一行:
+# word2nibomo 一鍵安裝(macOS)。在終端機貼上這一行:
 #
 #   curl -fsSL https://raw.githubusercontent.com/dob730/anki/HEAD/install.sh | bash
 #
-# 會做四件事:下載專案、建立 Python 環境裝好套件、把工具註冊到 Claude Desktop、登入 Nibomo。
+# 直接帶英文程度(例如 B1),就不會再問:
+#
+#   curl -fsSL https://raw.githubusercontent.com/dob730/anki/HEAD/install.sh | bash -s -- --level B1
+#
+# 會做四件事:下載專案、建立 Python 環境裝好套件、在桌面放捷徑並註冊到 Claude Desktop、登入 Nibomo。
 # 不需要先裝 git 或 Python。可以重複執行,重跑就是更新。
 # 既有的 Claude Desktop 設定會先備份再合併,不會蓋掉你其他的設定。
 set -euo pipefail
@@ -12,14 +16,16 @@ set -euo pipefail
 REPO_URL="https://github.com/dob730/anki"
 TARBALL_URL="${TARBALL_URL:-$REPO_URL/archive/HEAD.tar.gz}"
 # Not in Documents: iCloud may sync it, and macOS makes each app ask to read it.
-# Earlier versions installed there, so keep updating that copy if it exists.
+# Earlier versions used other folders, so keep updating that copy if it exists.
 if [ -z "${INSTALL_DIR:-}" ]; then
-  INSTALL_DIR="$HOME/word2anki"
-  [ ! -f "$HOME/Documents/anki/mcp_server.py" ] || INSTALL_DIR="$HOME/Documents/anki"
+  INSTALL_DIR="$HOME/word2nibomo"
+  for old_dir in "$HOME/Documents/anki" "$HOME/word2anki"; do
+    [ ! -f "$old_dir/mcp_server.py" ] || INSTALL_DIR="$old_dir"
+  done
 fi
 CONFIG_DIR="$HOME/Library/Application Support/Claude"
 CONFIG_FILE="$CONFIG_DIR/claude_desktop_config.json"
-NIBOMO_KEY="$HOME/.word2anki_nibomo_key"
+NIBOMO_KEY="$HOME/.word2nibomo_key"
 PYTHON_DIRS="/opt/homebrew/bin:/usr/local/bin:/Library/Frameworks/Python.framework/Versions/Current/bin"
 
 say()  { printf '%s\n' "$*"; }
@@ -27,15 +33,30 @@ die()  { printf '\n✗ %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<'USAGE'
-word2anki 一鍵安裝(macOS)
+word2nibomo 一鍵安裝(macOS)
 
   curl -fsSL https://raw.githubusercontent.com/dob730/anki/HEAD/install.sh | bash
 
+直接帶英文程度,例如 B1:
+
+  curl -fsSL https://raw.githubusercontent.com/dob730/anki/HEAD/install.sh | bash -s -- --level B1
+
 選項(接在 bash -s -- 後面):
-  --level B1       你的英文程度 A1/A2/B1/B2/C1/C2,只會挑比這個程度難的字。
-                   不加的話安裝時會問你。
+  --level B1       你的英文程度,只會挑比這個程度難的字。不加的話安裝時會問你。
+USAGE
+  level_examples
+  cat <<'USAGE'
   --api-key KEY    只有要用 make_vocab_deck 批次處理整本書時才需要,平常用不到。
 USAGE
+}
+
+level_examples() {
+  cat <<'LEVELS'
+    A2  多益 225 起   略過 evidence    留下 improve
+    B1  多益 550 起   略過 improve     留下 salary
+    B2  多益 785 起   略過 salary      留下 reluctant
+    C1  多益 945 起   略過 reluctant   留下 coherent
+LEVELS
 }
 
 valid_level() { case "$1" in A1|A2|B1|B2|C1|C2) return 0 ;; *) return 1 ;; esac; }
@@ -62,7 +83,7 @@ find_python() {
 # The level already saved by an earlier install, if any.
 saved_level() {
   [ -f "$CONFIG_FILE" ] || return 0
-  sed -n 's/.*"WORD2ANKI_LEVEL": *"\([A-C][12]\)".*/\1/p' "$CONFIG_FILE" | head -n 1
+  sed -nE 's/.*"(VOCAB|WORD2ANKI)_LEVEL": *"([A-C][12])".*/\2/p' "$CONFIG_FILE" | head -n 1
 }
 
 # Everything runs from main, called on the last line, so a download that is cut
@@ -96,8 +117,8 @@ main() {
     # Under "curl | bash" stdin is the script itself, so ask on the terminal.
     if has_terminal; then
       say "你的英文程度?只會挑比這個程度難的字。"
-      say "    A2 國中  B1 高中  B2 大學/多益 785+  C1 進階/多益 945+"
-      printf '輸入 A1/A2/B1/B2/C1/C2(直接按 Enter 用 %s):' "$level"
+      level_examples
+      printf '輸入程度,例如 B1(直接按 Enter 用 %s):' "$level"
       read -r answer </dev/tty || answer=""
       answer="$(upper "$answer")"
       if valid_level "$answer"; then
@@ -124,13 +145,21 @@ main() {
     else
       if [ -d "$repo_dir" ] && [ ! -f "$repo_dir/mcp_server.py" ] && [ -n "$(ls -A "$repo_dir")" ]; then
         die "$repo_dir 已經有別的東西,為了不弄亂它先停下來。換個位置再試:
-  curl -fsSL https://raw.githubusercontent.com/dob730/anki/HEAD/install.sh | INSTALL_DIR=\"\$HOME/word2anki-app\" bash"
+  curl -fsSL https://raw.githubusercontent.com/dob730/anki/HEAD/install.sh | INSTALL_DIR=\"\$HOME/word2nibomo-app\" bash"
       fi
       say "==> 下載專案到 $repo_dir"
       mkdir -p "$repo_dir"
       curl -fsSL --retry 2 "$TARBALL_URL" | tar -xz --strip-components=1 -C "$repo_dir" \
         || die "下載失敗,請確認網路後再試一次。"
     fi
+  fi
+
+  # Files saved under the tool's old name.
+  if [ -f "$HOME/.word2anki_nibomo_key" ] && [ ! -e "$NIBOMO_KEY" ]; then
+    mv "$HOME/.word2anki_nibomo_key" "$NIBOMO_KEY"
+  fi
+  if [ -f "$HOME/.word2anki_seen_words.txt" ] && [ ! -e "$HOME/.word2nibomo_seen_words.txt" ]; then
+    mv "$HOME/.word2anki_seen_words.txt" "$HOME/.word2nibomo_seen_words.txt"
   fi
 
   # --- 3. Python 環境 ---
@@ -181,12 +210,15 @@ except json.JSONDecodeError:
     sys.exit(f"✗ Claude Desktop 的設定檔不是合法的 JSON,請先修好或刪掉:{cfg}")
 
 servers = config.setdefault("mcpServers", {})
-env = dict(servers.get("word2anki", {}).get("env", {}))
-env["WORD2ANKI_LEVEL"] = os.environ["LEVEL"]
+# The tool used to be called word2anki: carry its settings over to the new name.
+old = servers.pop("word2anki", {})
+env = {**old.get("env", {}), **servers.get("word2nibomo", {}).get("env", {})}
+env.pop("WORD2ANKI_LEVEL", None)
+env["VOCAB_LEVEL"] = os.environ["LEVEL"]
 if os.environ.get("API_KEY"):
     env["ANTHROPIC_API_KEY"] = os.environ["API_KEY"]
 
-servers["word2anki"] = {
+servers["word2nibomo"] = {
     "command": f"{repo}/.venv/bin/python",
     "args": [f"{repo}/mcp_server.py"],
     "env": env,
@@ -195,7 +227,14 @@ servers["word2anki"] = {
 cfg.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 PYEOF
 
-  # --- 5. 登入 Nibomo ---
+  # --- 5. 桌面捷徑:不用 Claude Desktop,任何 AI 都能用 ---
+  if [ -d "$HOME/Desktop" ]; then
+    printf '#!/bin/bash\ncd %q && VOCAB_LEVEL=%s exec .venv/bin/python app.py\n' "$repo_dir" "$level" \
+      > "$HOME/Desktop/拍課本.command"
+    chmod +x "$HOME/Desktop/拍課本.command"
+  fi
+
+  # --- 6. 登入 Nibomo ---
   if [ ! -s "$NIBOMO_KEY" ] && has_terminal; then
     say ""
     say "==> 登入 Nibomo(會寄一組驗證碼到你的信箱;想晚點再登入就直接按 Enter)"
@@ -205,20 +244,15 @@ PYEOF
   say ""
   say "✓ 安裝完成"
   say ""
-  if [ ! -d "/Applications/Claude.app" ]; then
-    say "還沒看到 Claude Desktop,先裝好再用:https://claude.ai/download"
-    say ""
-  fi
   if [ ! -s "$NIBOMO_KEY" ]; then
     say "還沒登入 Nibomo。準備好之後,在終端機貼上這一行:"
     say "    \"$repo_dir/.venv/bin/python\" \"$repo_dir/nibomo.py\""
     say ""
   fi
-  say "接下來:"
-  say "    1. 完全結束 Claude Desktop 再重開(按 Cmd+Q,不是只關視窗)"
-  say "    2. 開新對話,把課本某一頁的照片拖進去"
-  say "    3. 跟它說「把這頁的生字送到 Nibomo,牌組叫 第三課」"
-  say "    4. 打開手機或電腦上的 Nibomo,同步之後就能複習"
+  say "開始用,兩種選一種:"
+  say "    · 任何 AI(ChatGPT、Gemini⋯⋯):點兩下桌面的「拍課本」"
+  say "    · Claude Desktop:按 Cmd+Q 結束再打開,把照片拖進對話,"
+  say "      跟它說「把這頁的生字送到 Nibomo,牌組叫 第三課」"
   say ""
 }
 

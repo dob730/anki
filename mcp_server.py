@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-MCP server exposing word2anki as tools, so Claude Desktop / Claude Code
+MCP server exposing word2nibomo as tools, so Claude Desktop / Claude Code
 can turn book pages or documents into an Anki deck directly from chat.
 
 Two ways to use it:
@@ -19,7 +19,7 @@ nibomo.py once in a terminal to log in first.
 Setup (Claude Desktop, claude_desktop_config.json):
     {
       "mcpServers": {
-        "word2anki": {
+        "word2nibomo": {
           "command": "python3",
           "args": ["/absolute/path/to/mcp_server.py"],
           "env": {"ANTHROPIC_API_KEY": "sk-ant-..."}
@@ -37,9 +37,9 @@ from pydantic import BaseModel, Field
 import nibomo
 import vocab_core as core
 
-mcp = MCPServer("word2anki")
+mcp = MCPServer("word2nibomo")
 
-DEFAULT_SEEN_FILE = Path.home() / ".word2anki_seen_words.txt"
+DEFAULT_SEEN_FILE = core.DEFAULT_SEEN_FILE
 DEFAULT_OUT_DIR = Path.home() / "Downloads"
 
 

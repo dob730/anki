@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>拍課本，做單字卡</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#FCFCFA, #141519);
+  --surface: light-dark(#F1F1EC, #1D1F24);
+  --ink: light-dark(#17181C, #E9E9E3);
+  --soft: light-dark(#56564F, #A8A89F);
+  --rule: light-dark(#CFCFC6, #3A3C44);
+  --bad: light-dark(#A3261B, #FF9C8F);
+  --hl: #FFD24A;
+  --on-hl: #1A1400;
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.7 "PingFang TC", "Noto Sans TC", system-ui, sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 36px 24px 80px; display: grid; gap: 26px; }
+h1 { font: 600 34px/1.2 "Songti TC", "Noto Serif TC", serif; margin: 0; }
+h2 { font-size: 17px; margin: 0 0 10px; }
+p { margin: 0; }
+.soft { color: var(--soft); font-size: 15px; }
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--surface); padding: 6px; border-radius: 10px; }
+.tabs button { background: none; color: var(--soft); }
+.tabs button[aria-selected=true] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 3px #0003; }
+button { min-height: 44px; padding: 0 20px; border: 0; border-radius: 8px; background: var(--hl); color: var(--on-hl); font-family: inherit; font-size: 16px; font-weight: 600; line-height: 1.4; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+input, select, textarea { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--paper); color: var(--ink); font-family: inherit; font-size: 16px; line-height: 1.5; }
+textarea { min-height: 130px; resize: vertical; }
+label { display: grid; gap: 4px; font-size: 14px; color: var(--soft); }
+.row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+.stack { display: grid; gap: 14px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+#drop { display: grid; place-items: center; text-align: center; gap: 4px; min-height: 140px; padding: 20px; border: 2px dashed var(--rule); border-radius: 12px; cursor: pointer; font-size: 16px; color: var(--ink); }
+#drop.over { border-color: var(--hl); background: var(--surface); }
+#drop:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
+#files { position: absolute; opacity: 0; width: 1px; height: 1px; min-height: 0; padding: 0; }
+#words { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+#words label { display: grid; grid-template-columns: 24px 1fr; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--rule); color: var(--ink); font-size: 16px; cursor: pointer; }
+#words input { width: 20px; height: 20px; min-height: 0; margin: 4px 0 0; accent-color: #C99700; }
+#words b { font-size: 18px; }
+#words small { font-size: 14px; color: var(--soft); display: block; }
+#words em { font-style: normal; font-size: 13px; background: var(--surface); padding: 1px 8px; border-radius: 99px; color: var(--soft); }
+#message { padding: 14px 16px; border-radius: 8px; background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; }
+#message.bad { color: var(--bad); }
+.bar { position: sticky; bottom: 0; background: var(--paper); padding: 14px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>拍課本，做單字卡</h1>
+
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" id="tab-paste" aria-selected="true">任何 AI（複製貼上）</button>
+    <button type="button" role="tab" id="tab-auto" aria-selected="false">自動讀照片</button>
+  </div>
+
+  <div class="row">
+    <label>英文程度<select id="level"></select></label>
+    <label>Nibomo 牌組名稱<input id="deck" placeholder="例如：第三課" autocomplete="off"></label>
+  </div>
+
+  <section id="paste-mode" class="stack">
+    <div>
+      <h2>1. 複製提示詞，連同照片貼給 AI</h2>
+      <p class="soft">ChatGPT、Gemini、Grok、Copilot⋯⋯只要能傳照片都可以。</p>
+    </div>
+    <button type="button" id="copy">複製提示詞</button>
+    <h2>2. 把 AI 的回答整段貼回來</h2>
+    <textarea id="reply" aria-label="AI 的回答" placeholder="貼在這裡"></textarea>
+    <button type="button" id="read">看挑了哪些字</button>
+  </section>
+
+  <section id="auto-mode" class="stack" hidden>
+    <label>用哪個 AI
+      <select id="provider">
+        <option value="gemini">Gemini（有免費額度）</option>
+        <option value="openai">ChatGPT（OpenAI API，付費）</option>
+        <option value="claude">Claude（API，付費）</option>
+        <option value="other">其他：Grok、OpenRouter、Ollama⋯⋯</option>
+      </select>
+    </label>
+    <div id="other-fields" class="row" hidden>
+      <label>服務網址<input id="url" placeholder="https://openrouter.ai/api/v1" autocomplete="off"></label>
+      <label>模型名稱（要能看圖片）<input id="model" autocomplete="off"></label>
+    </div>
+    <label id="key-field"><span id="key-label"></span><input id="key" type="password" autocomplete="off"></label>
+    <p class="soft" id="key-help"></p>
+    <label id="drop"><strong>把照片拖進來，或點這裡選</strong><span class="soft" id="chosen">可以一次選好幾頁</span><input id="files" type="file" multiple accept="image/*,.heic,.heif,.pdf"></label>
+    <button type="button" id="pick">挑生字</button>
+  </section>
+
+  <div id="message" role="status" hidden></div>
+
+  <section id="result" hidden>
+    <h2>不要的字取消勾選</h2>
+    <ul id="words"></ul>
+    <div class="bar"><button type="button" id="send"></button></div>
+  </section>
+</main>
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const HELP = {
+    gemini: ['Gemini API 金鑰', '到 aistudio.google.com/apikey 用 Google 帳號免費拿。免費額度的內容，Google 可能會用來改進產品。'],
+    openai: ['OpenAI API 金鑰', '到 platform.openai.com/api-keys 建立。要另外儲值，ChatGPT Plus 不包含。'],
+    claude: ['Claude API 金鑰', '到 platform.claude.com 建立。要另外儲值，Claude 訂閱不包含。'],
+    other: ['API 金鑰（Ollama 不用填）', '支援 OpenAI 相容格式的服務都可以。'],
+  };
+  let entries = [], files = [], saved = {}, busy = false;
+
+  const remember = (name, value) => { try { localStorage.setItem(name, value); } catch {} };
+  const recall = name => { try { return localStorage.getItem(name); } catch { return null; } };
+
+  async function call(name, body = {}) {
+    let response;
+    try {
+      response = await fetch('/api/' + name, {
+        method: 'POST', headers: { 'X-Token': '__TOKEN__' }, body: JSON.stringify(body),
+      });
+    } catch {
+      throw new Error('程式已經關掉了，請重新打開。');
+    }
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    return data;
+  }
+
+  function say(text, bad = false) {
+    $('message').hidden = !text;
+    $('message').textContent = text;
+    $('message').className = bad ? 'bad' : '';
+  }
+
+  async function run(button, waiting, work) {
+    if (busy) return;
+    busy = true;
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = waiting;
+    say('');
+    try { await work(); } catch (error) { say(error.message, true); }
+    button.disabled = false;
+    if (button.textContent === waiting) button.textContent = label;
+    busy = false;
+  }
+
+  function show(mode) {
+    for (const name of ['paste', 'auto']) {
+      $(name + '-mode').hidden = name !== mode;
+      $('tab-' + name).setAttribute('aria-selected', name === mode);
+    }
+    remember('mode', mode);
+  }
+
+  function showProvider() {
+    const provider = $('provider').value, has = saved[provider];
+    $('key-label').textContent = HELP[provider][0] + (has ? '（已儲存，不用再填）' : '');
+    $('key-help').textContent = has ? '' : HELP[provider][1];
+    $('key').value = '';
+    $('other-fields').hidden = provider !== 'other';
+    $('url').value = has?.url || '';
+    $('model').value = has?.model || '';
+    remember('provider', provider);
+  }
+
+  function count() {
+    const n = $('words').querySelectorAll('input:checked').length;
+    $('send').textContent = `送到 Nibomo（${n} 張）`;
+    $('send').disabled = !n;
+  }
+
+  function list(found) {
+    entries = found;
+    $('words').replaceChildren(...entries.map((entry, i) => {
+      const item = document.createElement('li'), label = document.createElement('label');
+      const box = document.createElement('input'), text = document.createElement('div');
+      box.type = 'checkbox'; box.value = i; box.checked = !entry.common;
+      const word = document.createElement('b'); word.textContent = entry.word;
+      const example = document.createElement('small');
+      example.textContent = `${entry.example_en} ${entry.example_zh}`;
+      text.append(word, ` ${entry.pos} ${entry.definition} `);
+      if (entry.common) { const tag = document.createElement('em'); tag.textContent = '太常見'; text.append(tag); }
+      text.append(example); label.append(box, text); item.append(label);
+      return item;
+    }));
+    $('result').hidden = !entries.length;
+    count();
+    if (entries.length) $('result').scrollIntoView({ block: 'start' });
+    else say('這頁沒有值得做成卡片的生字。');
+  }
+
+  function choose(chosen) {
+    files = [...chosen];
+    $('chosen').textContent = files.length ? files.map(f => f.name).join('、') : '可以一次選好幾頁';
+  }
+
+  const read = file => new Promise((done, fail) => {
+    const reader = new FileReader();
+    reader.onload = () => done({ name: file.name, data: reader.result.split(',')[1] || '' });
+    reader.onerror = () => fail(new Error('讀不了：' + file.name));
+    reader.readAsDataURL(file);
+  });
+
+  $('tab-paste').onclick = () => show('paste');
+  $('tab-auto').onclick = () => show('auto');
+  $('provider').onchange = showProvider;
+  $('level').onchange = () => remember('level', $('level').value);
+  $('deck').onchange = () => remember('deck', $('deck').value);
+  $('words').onchange = count;
+  $('files').onchange = event => choose(event.target.files);
+  for (const type of ['dragover', 'drop']) addEventListener(type, event => event.preventDefault());
+  $('drop').ondragover = () => $('drop').classList.add('over');
+  $('drop').ondragleave = () => $('drop').classList.remove('over');
+  $('drop').ondrop = event => { $('drop').classList.remove('over'); choose(event.dataTransfer.files); };
+
+  $('copy').onclick = () => run($('copy'), '複製中⋯⋯', async () => {
+    const { prompt } = await call('prompt', { level: $('level').value });
+    try {
+      await navigator.clipboard.writeText(prompt);
+      say('已複製。到 AI 的對話裡貼上，並附上課本照片。');
+    } catch {
+      say(prompt);
+    }
+  });
+
+  $('read').onclick = () => run($('read'), '讀取中⋯⋯', async () => {
+    list((await call('paste', { text: $('reply').value, level: $('level').value })).entries);
+  });
+
+  $('pick').onclick = () => run($('pick'), 'AI 正在讀照片，約半分鐘⋯⋯', async () => {
+    if (!files.length) throw new Error('還沒選照片。');
+    const provider = $('provider').value;
+    const settings = { key: $('key').value };
+    if (provider === 'other') Object.assign(settings, { url: $('url').value, model: $('model').value });
+    const found = await call('pick', {
+      provider, settings, level: $('level').value, files: await Promise.all(files.map(read)),
+    });
+    saved = (await call('status')).saved;
+    showProvider();
+    list(found.entries);
+  });
+
+  $('send').onclick = () => run($('send'), '傳送中⋯⋯', async () => {
+    const deck = $('deck').value.trim();
+    if (!deck) { $('deck').focus(); throw new Error('先填牌組名稱，例如：第三課。'); }
+    const chosen = [...$('words').querySelectorAll('input:checked')].map(box => entries[box.value]);
+    const result = await call('send', { deck, entries: chosen });
+    $('result').hidden = true;
+    $('reply').value = '';
+    $('files').value = '';
+    choose([]);
+    say(`已送出 ${result.card_count} 張到「${result.deck_name}」。打開 Nibomo 同步就能複習。`
+      + (result.skipped.length ? `\n已經有的字略過了：${result.skipped.join('、')}` : ''));
+  });
+
+  call('status').then(info => {
+    saved = info.saved;
+    $('level').replaceChildren(...info.levels.map(level => new Option(level, level)));
+    $('level').value = info.levels.includes(recall('level')) ? recall('level') : info.level;
+    $('deck').value = recall('deck') || '';
+    const first = recall('provider') || Object.keys(saved)[0];
+    if (first in HELP) $('provider').value = first;
+    showProvider();
+    show(recall('mode') || (Object.keys(saved).length ? 'auto' : 'paste'));
+    if (!info.loggedIn) say('還沒登入 Nibomo。在終端機貼上這一行，登入後再回來：\n' + info.login, true);
+  }).catch(error => say(error.message, true));
+}
+</script>
+</body>
+</html>
