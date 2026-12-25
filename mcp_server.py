@@ -62,7 +62,7 @@ PickedEntries = Annotated[
             f"生字清單。挑字標準(使用者在對話中另有要求時,以使用者為準):"
             f"使用者的英文程度是 CEFR {core.DEFAULT_LEVEL},只挑高於這個程度的字,"
             f"除非較簡單的字在文中有特殊用法;每頁最多 {core.DEFAULT_MAX_PER_PAGE} 個,"
-            "優先挑最值得學的,不必湊滿;跳過人名、地名等專有名詞。"
+            f"優先挑最值得學的,寧缺勿濫,不必湊滿;{core.PHRASE_RULE};跳過人名、地名等專有名詞。"
             "使用者直接指定的字一律收錄,不受以上限制,並把 keep_common 設為 true。"
         )
     ),

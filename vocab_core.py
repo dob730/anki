@@ -4,13 +4,14 @@ Used by both word2anki.py (CLI) and mcp_server.py (MCP tool).
 """
 import base64
 import hashlib
+import os
+from functools import cache
 from pathlib import Path
 
 import anthropic
 import genanki
 import pymupdf
 from docx import Document
-from wordfreq import zipf_frequency
 
 IMAGE_MEDIA_TYPES = {
     ".jpg": "image/jpeg",
@@ -23,6 +24,13 @@ IMAGE_MEDIA_TYPES = {
 KEEP_COMMON_DESCRIPTION = (
     "程式會自動濾掉太常見的字。只有當這個字在文中是特殊、不常見的用法,"
     "或使用者直接指定要這個字時,才設為 true 來保留它;其他情況一律 false。"
+)
+
+# Frequency can't judge phrases, so the wording has to do the filtering.
+PHRASE_RULE = (
+    "片語只收慣用語,或無法從字面猜出意思的,例如 cut from the same cloth、devil's advocate;"
+    "不要收 such as、at least、look after 這類基本片語,"
+    "也不要收 long hours、family life 這類照字面就懂的組合"
 )
 
 TOOL = {
@@ -59,6 +67,7 @@ PROMPT_TEMPLATE = """你是英文學習卡片編輯。從附上的內容(可能�
 - 讀者的英文程度是 CEFR {level}。只挑程度高於 {level}、讀者很可能還不會的字;\
 {level} 以下的字一律跳過,除非它在文中有特殊、不常見的用法。
 - 最多回傳 {max_per_page} 個,依值得學習的程度由高到低排列。這是上限,不必湊滿。
+- {phrase_rule}。
 - 跳過人名、地名等專有名詞。
 - 跳過最基礎的高頻功能詞、代名詞、冠詞、極簡單單字(the/a/is/dog/cat 等),\
 除非它在文中有特殊、不常見的用法。
@@ -72,12 +81,19 @@ PROMPT_TEMPLATE = """你是英文學習卡片編輯。從附上的內容(可能�
 DEFAULT_MODEL = "claude-sonnet-5"
 
 CEFR_LEVELS = ("A1", "A2", "B1", "B2", "C1", "C2")
-DEFAULT_LEVEL = "B2"
+# install.sh stores each user's own level in the Claude Desktop config.
+DEFAULT_LEVEL = os.environ.get("WORD2ANKI_LEVEL", "").strip().upper()
+if DEFAULT_LEVEL not in CEFR_LEVELS:
+    DEFAULT_LEVEL = "B2"
 DEFAULT_MAX_PER_PAGE = 10
 
 # Words scoring above this are too common to teach a reader of that level.
 # Zipf scale: 7 is "the", 4 is once per 100,000 words, 0 is not in the data.
-MAX_ZIPF = {"A1": 5.7, "A2": 5.3, "B1": 4.9, "B2": 4.4, "C1": 4.0, "C2": 3.5}
+MAX_ZIPF = {"A1": 5.3, "A2": 4.9, "B1": 4.5, "B2": 4.0, "C1": 3.7, "C2": 3.5}
+
+# An excerpt of wordfreq, whose full data is a 57 MB download. It only holds
+# words scoring above 3.5, so a threshold below that needs a longer list.
+COMMON_WORDS_FILE = Path(__file__).with_name("common_words.tsv")
 
 
 def load_seen(path: Path) -> set[str]:
@@ -148,7 +164,8 @@ def extract_entries(
     max_per_page: int = DEFAULT_MAX_PER_PAGE,
 ) -> list[dict]:
     prompt = PROMPT_TEMPLATE.format(
-        known=", ".join(sorted(known)) or "(無)", level=level, max_per_page=max_per_page
+        known=", ".join(sorted(known)) or "(無)", level=level, max_per_page=max_per_page,
+        phrase_rule=PHRASE_RULE,
     )
     message = client.messages.create(
         model=model,
@@ -191,6 +208,13 @@ def build_deck(entries: list[dict], deck_name: str) -> genanki.Deck:
     return deck
 
 
+@cache
+def _common_words() -> dict[str, float]:
+    lines = COMMON_WORDS_FILE.read_text(encoding="utf-8").splitlines()
+    pairs = (line.split("\t") for line in lines if not line.startswith("#"))
+    return {word: float(score) for word, score in pairs}
+
+
 def is_too_common(entry: dict, level: str = DEFAULT_LEVEL) -> bool:
     if entry.get("keep_common"):
         return False
@@ -198,7 +222,7 @@ def is_too_common(entry: dict, level: str = DEFAULT_LEVEL) -> bool:
     # Phrases are made of common words, so their score says nothing useful.
     if not lemma.isalpha():
         return False
-    return zipf_frequency(lemma, "en") > MAX_ZIPF[level]
+    return _common_words().get(lemma.lower(), 0.0) > MAX_ZIPF[level]
 
 
 def split_common(entries: list[dict], level: str = DEFAULT_LEVEL) -> tuple[list[dict], list[str]]:

@@ -3,3 +3,4 @@ __pycache__/
 *.apkg
 seen_words.txt
 .venv/
+.uv/
